@@ -1,0 +1,19 @@
+# Exposes Jenkins (port 8080) to the internet so GitHub webhooks can reach it.
+# Runs as vagrant with ~/.config/ngrok/ngrok.yml (authtoken). The account's
+# static domain is used automatically, so the webhook URL never changes.
+#
+# Install:  sudo cp ops/ngrok.service /etc/systemd/system/ && sudo systemctl enable --now ngrok
+# Public URL:  curl -s localhost:4040/api/tunnels | grep -o 'https://[^"]*'
+[Unit]
+Description=ngrok tunnel for the Jenkins GitHub webhook
+After=network-online.target jenkins.service
+Wants=network-online.target
+
+[Service]
+User=vagrant
+ExecStart=/usr/local/bin/ngrok http 8080 --log=stdout
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

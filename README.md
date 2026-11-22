@@ -76,6 +76,7 @@ Application de gestion de projets (entreprises, équipes, projets et détails te
 │       └── headlamp.yaml        Console web du cluster (lecture seule)
 └── ops/                         Unités systemd de la machine hôte du cluster
     ├── minikube.service         Démarre le cluster au boot
+    ├── ngrok.service            Tunnel public de Jenkins pour le webhook GitHub
     ├── k8s-tunnel@.service      Publie un port du cluster sur la machine hôte
     └── k8s-tunnel.sh
 ```
@@ -220,7 +221,14 @@ Créer deux jobs *Pipeline script from SCM* sur ce dépôt :
 
 ### 3. Webhook GitHub
 
-Exposer Jenkins (`ngrok http 8080`) puis ajouter dans GitHub › Settings › Webhooks : `https://<url-ngrok>/github-webhook/`, événement *push*.
+Exposer Jenkins avec ngrok, démarré automatiquement au boot :
+
+```bash
+sudo cp ops/ngrok.service /etc/systemd/system/ && sudo systemctl enable --now ngrok
+curl -s localhost:4040/api/tunnels | grep -o "https://[^\"]*"   # URL publique
+```
+
+Puis ajouter dans GitHub › Settings › Webhooks : `https://<url-ngrok>/github-webhook/`, événement *push*.
 
 ---
 
