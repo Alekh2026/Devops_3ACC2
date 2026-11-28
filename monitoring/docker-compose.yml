@@ -27,7 +27,10 @@ services:
       - prometheus-data:/prometheus
     ports:
       - "9090:9090"
-    networks: [monitoring, minikube]      # minikube network = direct access to the cluster node
+    networks:
+      monitoring:
+      minikube:                           # direct access to the cluster node (192.168.49.2)
+        ipv4_address: 192.168.49.250      # fixed, far from .2 so minikube always gets its own address at boot
     mem_limit: 768m
 
   alertmanager:
@@ -113,7 +116,10 @@ services:
       - ./blackbox:/etc/blackbox:ro
     ports:
       - "9115:9115"
-    networks: [monitoring, minikube]      # probes the cluster entry points directly
+    networks:
+      monitoring:
+      minikube:                           # probes the cluster entry points directly
+        ipv4_address: 192.168.49.251
     mem_limit: 64m
 
 networks:
