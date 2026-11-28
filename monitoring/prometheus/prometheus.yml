@@ -1,0 +1,101 @@
+# Prometheus configuration
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    environment: lab
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+
+  # The monitoring stack itself
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]
+
+  # VM host: CPU, memory, disk, network
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels:
+          host: devops-vm
+
+  # Every Docker container on the VM (Jenkins tooling, minikube node, this stack)
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+        labels:
+          host: devops-vm
+
+  - job_name: blackbox
+    static_configs:
+      - targets: ["blackbox-exporter:9115"]
+
+  # ---- Synthetic HTTP probes (availability + response time) -----------------
+  # Application, seen from outside the cluster (minikube node 192.168.49.2)
+  - job_name: probe-app
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ["http://192.168.49.2:30080/healthz"]
+        labels: { service: frontend, layer: application }
+    relabel_configs: &blackbox_relabel
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  - job_name: probe-api-health
+    metrics_path: /probe
+    params:
+      module: [http_health_up]
+    static_configs:
+      - targets: ["http://192.168.49.2:30080/api/actuator/health"]
+        labels: { service: backend, layer: application }
+    relabel_configs: *blackbox_relabel
+
+  # Ingress controller acting as API gateway (Host: gestion-projets.local)
+  - job_name: probe-ingress
+    metrics_path: /probe
+    params:
+      module: [http_ingress]
+    static_configs:
+      - targets: ["http://192.168.49.2/"]
+        labels: { service: ingress-ui, layer: gateway }
+      - targets: ["http://192.168.49.2/api/projet/all"]
+        labels: { service: ingress-api, layer: gateway }
+    relabel_configs: *blackbox_relabel
+
+  # DevOps tooling on the VM
+  - job_name: probe-tooling
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ["http://192.168.56.10:8080/login"]
+        labels: { service: jenkins, layer: tooling }
+      - targets: ["http://192.168.56.10:9000/api/system/status"]
+        labels: { service: sonarqube, layer: tooling }
+      - targets: ["http://192.168.56.10:8081/service/rest/v1/status"]
+        labels: { service: nexus, layer: tooling }
+      - targets: ["http://192.168.56.10:4466/"]
+        labels: { service: headlamp, layer: tooling }
+    relabel_configs: *blackbox_relabel

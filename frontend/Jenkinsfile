@@ -1,7 +1,7 @@
 // =====================================================================
 //  projet-frontend - Angular app served by Nginx
 //  Triggered by projet-backend. Docker build (npm ci + ng build)
-//  -> Nexus (static bundle) -> Docker Hub -> Kubernetes -> smoke test.
+//  -> Trivy image scan -> Nexus (static bundle) -> Docker Hub -> Kubernetes -> smoke test.
 //  Node is not needed on the Jenkins host: the build runs inside Docker.
 // =====================================================================
 pipeline {
@@ -24,6 +24,9 @@ pipeline {
         VERSION   = "1.0.${env.BUILD_NUMBER}"
         NAMESPACE = 'gestion-projets'
         NEXUS_URL = 'http://localhost:8081/repository/maven-releases/'
+        // Image security gate: 'report' records findings, 'enforce' blocks on GATE_SEVERITY
+        SECURITY_GATE = 'report'
+        GATE_SEVERITY = 'CRITICAL'
     }
 
     stages {
@@ -40,6 +43,18 @@ pipeline {
                     retry(3) {
                         sh 'docker build -t "$IMAGE:$TAG" -t "$IMAGE:latest" .'
                     }
+                }
+            }
+        }
+
+        // Trivy: OS packages, npm libraries and secrets inside the image, before it is published
+        stage('Image Security Scan') {
+            steps {
+                sh 'sh ci/trivy-image-scan.sh "$IMAGE:$TAG" frontend'
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'security-reports/**', allowEmptyArchive: true, fingerprint: true
                 }
             }
         }
@@ -118,7 +133,7 @@ pipeline {
         success { echo "Frontend ${env.VERSION} is live: http://192.168.56.10:4200 and http://gestion-projets.local" }
         failure { echo 'Frontend pipeline failed: check the failing stage above.' }
         always  {
-            sh 'rm -rf dist-pkg frontend-*.tgz; docker image prune -f || true'
+            sh 'rm -rf dist-pkg frontend-*.tgz security-reports; docker image prune -f || true'
         }
     }
 }

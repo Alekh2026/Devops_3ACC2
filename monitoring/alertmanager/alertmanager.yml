@@ -1,0 +1,40 @@
+# Alertmanager: grouping, routing and silencing of alerts.
+#
+# Alerts are visible in the UI (:9093) and in Grafana. To send them out, add a
+# receiver below (email, Slack, Teams, webhook...) and point the route at it,
+# then reload:  curl -X POST http://localhost:9093/-/reload
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: lab-default
+  group_by: [alertname, service, instance]
+  group_wait: 30s          # wait for related alerts before the first notification
+  group_interval: 5m       # new alerts joining an existing group
+  repeat_interval: 4h      # reminder while the problem is still there
+  routes:
+    - matchers: [severity="critical"]
+      receiver: lab-critical
+      repeat_interval: 1h
+
+receivers:
+  - name: lab-default
+  - name: lab-critical
+  # Example - email (needs an SMTP account):
+  #   email_configs:
+  #     - to: devops-team@example.com
+  #       from: alertmanager@example.com
+  #       smarthost: smtp.example.com:587
+  #       auth_username: alertmanager@example.com
+  #       auth_password_file: /etc/alertmanager/smtp_password
+  # Example - Slack incoming webhook:
+  #   slack_configs:
+  #     - api_url_file: /etc/alertmanager/slack_webhook
+  #       channel: "#devops-alerts"
+  #       send_resolved: true
+
+# A critical alert silences the matching warning (e.g. ServiceDown hides ServiceSlowResponse)
+inhibit_rules:
+  - source_matchers: [severity="critical"]
+    target_matchers: [severity="warning"]
+    equal: [instance]

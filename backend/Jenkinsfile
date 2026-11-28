@@ -1,7 +1,7 @@
 // =====================================================================
 //  projet-backend - Spring Boot API
-//  Build + tests -> SonarQube -> Quality Gate -> Nexus -> Docker Hub
-//  -> Kubernetes. On success it triggers projet-frontend.
+//  Build + tests -> SonarQube -> Quality Gate -> Nexus -> Docker image
+//  -> Trivy image scan -> Docker Hub -> Kubernetes. On success it triggers projet-frontend.
 // =====================================================================
 pipeline {
     agent any
@@ -21,6 +21,9 @@ pipeline {
         IMAGE     = 'hyperrftw/devops-backend'
         TAG       = "${env.BUILD_NUMBER}"
         NAMESPACE = 'gestion-projets'
+        // Image security gate: 'report' records findings, 'enforce' blocks on GATE_SEVERITY
+        SECURITY_GATE = 'report'
+        GATE_SEVERITY = 'CRITICAL'
     }
 
     stages {
@@ -73,22 +76,41 @@ pipeline {
             }
         }
 
-        stage('Docker Build & Push') {
+        stage('Docker Build') {
+            steps {
+                dir('backend') {
+                    // Registry calls can hiccup on a weak network: retry before failing
+                    retry(3) {
+                        sh 'docker build -t "$IMAGE:$TAG" -t "$IMAGE:latest" .'
+                    }
+                }
+            }
+        }
+
+        // Trivy: OS packages, Java libraries and secrets inside the image, before it is published
+        stage('Image Security Scan') {
+            steps {
+                sh 'sh ci/trivy-image-scan.sh "$IMAGE:$TAG" backend'
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'security-reports/**', allowEmptyArchive: true, fingerprint: true
+                }
+            }
+        }
+
+        stage('Docker Push') {
             steps {
                 withCredentials([usernamePassword(credentialsId: 'DockerHub',
                                                   usernameVariable: 'DOCKERHUB_USER',
                                                   passwordVariable: 'DOCKERHUB_TOKEN')]) {
-                    dir('backend') {
-                        // Registry calls can hiccup on a weak network: retry before failing
-                        retry(3) {
-                            sh '''
-                                set -e
-                                docker build -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
-                                printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USER" --password-stdin
-                                docker push "$IMAGE:$TAG"
-                                docker push "$IMAGE:latest"
-                            '''
-                        }
+                    retry(3) {
+                        sh '''
+                            set -e
+                            printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USER" --password-stdin
+                            docker push "$IMAGE:$TAG"
+                            docker push "$IMAGE:latest"
+                        '''
                     }
                 }
             }
@@ -123,6 +145,6 @@ pipeline {
     post {
         success { echo "Backend build ${env.TAG} is live in namespace ${env.NAMESPACE}." }
         failure { echo 'Backend pipeline failed: check the failing stage above.' }
-        always  { sh 'docker image prune -f || true' }
+        always  { sh 'rm -rf security-reports; docker image prune -f || true' }
     }
 }

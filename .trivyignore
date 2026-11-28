@@ -1,0 +1,5 @@
+# Accepted risks for the Trivy image scan (ci/trivy-image-scan.sh).
+# One CVE id per line, each with the reason, the owner and a review date. Example:
+#
+#   # Not reachable: XsltView is not used by the application. Owner: backend team. Review: 2027-01-31
+#   CVE-2026-47884

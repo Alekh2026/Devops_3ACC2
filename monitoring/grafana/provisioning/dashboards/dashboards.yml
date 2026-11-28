@@ -1,0 +1,10 @@
+# Dashboards loaded from monitoring/grafana/dashboards (versioned in git)
+apiVersion: 1
+providers:
+  - name: devops-lab
+    folder: DevOps Lab
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

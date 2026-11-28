@@ -1,0 +1,110 @@
+# Alert rules. Severity drives routing in Alertmanager:
+#   critical = something is down or about to break, act now
+#   warning  = degradation, look at it today
+groups:
+
+  - name: availability
+    rules:
+      - alert: ScrapeTargetDown
+        expr: up == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Exporter {{ $labels.job }} on {{ $labels.instance }} is not responding"
+          description: "Prometheus has been unable to scrape {{ $labels.instance }} for 2 minutes."
+
+      - alert: ServiceDown
+        expr: probe_success == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} is unreachable"
+          description: "HTTP probe of {{ $labels.instance }} ({{ $labels.layer }}) has failed for 2 minutes."
+
+      - alert: ServiceSlowResponse
+        expr: probe_duration_seconds > 2
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} answers slowly"
+          description: "{{ $labels.instance }} takes {{ $value | humanizeDuration }} to respond (threshold 2 s)."
+
+      - alert: UnexpectedHttpStatus
+        expr: probe_http_status_code >= 500
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} returns HTTP {{ $value }}"
+          description: "{{ $labels.instance }} answers with a server error."
+
+  - name: host
+    rules:
+      - alert: HostHighCpu
+        expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "VM CPU above 85 %"
+          description: "CPU usage is {{ $value | printf \"%.0f\" }} % for 10 minutes."
+
+      - alert: HostHighMemory
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 90
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "VM memory above 90 %"
+          description: "Memory usage is {{ $value | printf \"%.0f\" }} % for 5 minutes."
+
+      - alert: HostDiskSpaceLow
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) * 100 < 15
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} below 15 % free"
+          description: "{{ $value | printf \"%.1f\" }} % free on {{ $labels.mountpoint }}."
+
+      - alert: HostDiskSpaceCritical
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) * 100 < 5
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} almost full"
+          description: "{{ $value | printf \"%.1f\" }} % free on {{ $labels.mountpoint }}."
+
+      - alert: HostHighLoad
+        expr: node_load5 / count without (cpu, mode) (node_cpu_seconds_total{mode="idle"}) > 2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "VM load is twice the CPU count"
+          description: "5-minute load per CPU is {{ $value | printf \"%.2f\" }}."
+
+  - name: containers
+    rules:
+      - alert: ContainerHighMemory
+        expr: |
+          (container_memory_working_set_bytes{name!=""}
+            / on (name) (container_spec_memory_limit_bytes{name!=""} > 0)) * 100 > 90
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Container {{ $labels.name }} near its memory limit"
+          description: "{{ $labels.name }} uses {{ $value | printf \"%.0f\" }} % of its memory limit."
+
+      - alert: ContainerHighCpu
+        expr: sum by (name) (rate(container_cpu_usage_seconds_total{name!=""}[5m])) > 2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Container {{ $labels.name }} uses more than 2 CPUs"
+          description: "{{ $labels.name }} has used {{ $value | printf \"%.2f\" }} CPUs for 10 minutes."
+
+      - alert: PlatformContainerMissing
+        expr: |
+          absent(container_last_seen{name="minikube"}) or absent(container_last_seen{name="sonarqube"})
+          or absent(container_last_seen{name="nexus"})
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "A core platform container is not running"
+          description: "minikube, sonarqube or nexus is missing from cAdvisor."
