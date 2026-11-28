@@ -53,7 +53,10 @@ pipeline {
                 sh 'sh ci/trivy-image-scan.sh "$IMAGE:$TAG" frontend'
                 // Findings summary shown under the build number on the job page
                 script {
-                    currentBuild.description = readFile('security-reports/frontend-summary.txt').trim()
+                    def summary = readFile('security-reports/frontend-summary.txt').trim()
+                    def report  = "${env.BUILD_URL}artifact/security-reports/frontend-image.html"
+                    echo "Trivy report: ${report}"
+                    currentBuild.description = "${summary}\nReport: ${report}"
                 }
             }
             post {
