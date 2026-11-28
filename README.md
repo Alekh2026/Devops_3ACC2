@@ -1,5 +1,4 @@
-# Gestion des Projets — Plateforme DevOps
-
+# Gestion des Projets — Plateforme DevOps   3ACC2
 Application de gestion de projets (entreprises, équipes, projets et détails techniques) composée d'une **API Spring Boot** et d'une **interface Angular**, livrée automatiquement par **Jenkins** jusqu'à **Kubernetes**, avec contrôle qualité **SonarQube**, dépôt d'artefacts **Nexus**, **Ingress** comme passerelle d'API et console **Headlamp** pour le cluster, analyse de sécurité des images avec **Trivy** et supervision **Prometheus / Grafana / Alertmanager**.
 
 ![Java](https://img.shields.io/badge/Java-17-orange) ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4-6DB33F) ![Angular](https://img.shields.io/badge/Angular-22-DD0031) ![Kubernetes](https://img.shields.io/badge/Kubernetes-minikube-326CE5) ![Jenkins](https://img.shields.io/badge/CI%2FCD-Jenkins-D24939)
