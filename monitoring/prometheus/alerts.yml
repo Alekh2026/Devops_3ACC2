@@ -166,3 +166,37 @@ groups:
         annotations:
           summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) above 90 % of its memory limit"
           description: "Risk of OOMKill: raise the limit or investigate memory usage."
+
+  - name: backend-jvm
+    rules:
+      - alert: JvmHeapUsageHigh
+        expr: sum(jvm_memory_used_bytes{job="backend-jvm",area="heap"}) / sum(jvm_memory_max_bytes{job="backend-jvm",area="heap"}) * 100 > 85
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Backend heap at {{ $value | printf \"%.0f\" }} %"
+          description: "Heap usage above 85 % of the maximum for 10 minutes: memory leak or undersized heap."
+
+      - alert: JvmGcOverhead
+        expr: sum(rate(jvm_gc_collection_seconds_sum{job="backend-jvm"}[5m])) * 100 > 10
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Backend spends {{ $value | printf \"%.1f\" }} % of its time in GC"
+          description: "More than 10 % of wall time in garbage collection: the heap is too small for the load."
+
+      - alert: TomcatThreadPoolSaturated
+        expr: max(tomcat_threadpool_currentthreadsbusy{job="backend-jvm"}) / max(tomcat_threadpool_maxthreads{job="backend-jvm"}) * 100 > 80
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Tomcat worker threads {{ $value | printf \"%.0f\" }} % busy"
+          description: "Requests will start queueing when all worker threads are busy."
+
+      - alert: DbPoolStarved
+        expr: max(hikaricp_threadsawaitingconnection{job="backend-jvm"}) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Requests are waiting for a database connection"
+          description: "HikariCP has had threads waiting for a connection for 5 minutes (pool exhausted or DB slow)."

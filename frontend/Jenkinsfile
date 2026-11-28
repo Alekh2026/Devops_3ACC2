@@ -126,10 +126,12 @@ pipeline {
                 sh '''
                     set -e
                     NODE=192.168.49.2                       # minikube node IP
-                    curl -fsS  "http://$NODE:30080/healthz"
-                    curl -fsS -o /dev/null "http://$NODE:30080/api/projet/all"
-                    curl -fsS -o /dev/null -H "Host: gestion-projets.local" "http://$NODE/"
-                    curl -fsS -o /dev/null -H "Host: gestion-projets.local" "http://$NODE/api/projet/all"
+                    # Right after a rollout a pod can take a few seconds to be reachable: retry before failing
+                    CURL="curl -fsS -o /dev/null --max-time 10 --retry 6 --retry-delay 5 --retry-all-errors"
+                    $CURL "http://$NODE:30080/healthz"
+                    $CURL "http://$NODE:30080/api/projet/all"
+                    $CURL -H "Host: gestion-projets.local" "http://$NODE/"
+                    $CURL -H "Host: gestion-projets.local" "http://$NODE/api/projet/all"
                     echo "Smoke test passed"
                 '''
             }

@@ -79,13 +79,15 @@ Application de gestion de projets (entreprises, équipes, projets et détails te
 │   ├── app/                     Application, appliquée dans l'ordre
 │   │   ├── 00-namespace.yaml
 │   │   ├── 10-mysql.yaml        Deployment, volume persistant, Service
-│   │   ├── 20-backend.yaml      Deployment (sondes Actuator), Service
+│   │   ├── 20-backend.yaml      Deployment (sondes Actuator, agent JMX Exporter), Service
+│   │   ├── 21-backend-jmx-exporter.yaml  Règles JMX (JVM, Tomcat, HikariCP) + Service des métriques
 │   │   ├── 30-frontend.yaml     Deployment, Service NodePort 30080
 │   │   └── 40-ingress.yaml      Routes UI et passerelle /api
 │   └── platform/
 │       └── headlamp.yaml        Console web du cluster (lecture seule)
 └── ops/                         Unités systemd de la machine hôte du cluster
-    ├── minikube.service         Démarre le cluster au boot
+    ├── minikube.service         Démarre le cluster au boot (attend Docker, réessaie)
+    ├── jenkins-override.conf    Délai de démarrage de Jenkins porté à 10 min
     ├── ngrok.service            Tunnel public de Jenkins pour le webhook GitHub
     ├── k8s-tunnel@.service      Publie un port du cluster sur la machine hôte
     └── k8s-tunnel.sh
@@ -262,6 +264,8 @@ kubectl apply -f k8s/platform/headlamp.yaml
 sudo apt-get install -y socat
 sudo install -m 755 ops/k8s-tunnel.sh /usr/local/bin/k8s-tunnel
 sudo cp ops/*.service /etc/systemd/system/
+sudo mkdir -p /etc/systemd/system/jenkins.service.d
+sudo cp ops/jenkins-override.conf /etc/systemd/system/jenkins.service.d/override.conf
 sudo systemctl daemon-reload
 sudo systemctl enable minikube
 for t in 4200-80 80-80 4466-30466; do sudo systemctl enable --now k8s-tunnel@$t; done
@@ -389,6 +393,7 @@ La pile tourne sur la VM avec Docker Compose et redémarre automatiquement.
 | Blackbox Exporter | 9115 | Sondes HTTP : interface, API, passerelle Ingress, Jenkins, SonarQube, Nexus, Headlamp |
 | Ingress NGINX (métriques) | — | Requêtes/s, latence, codes HTTP et volume par application (frontend / API) |
 | kubelet `/metrics/resource` | — | CPU et mémoire de chaque pod |
+| JMX Exporter (agent Java du backend) | 9404 | Heap / non-heap, pools mémoire, GC par collecteur, threads, classes, Tomcat, pool HikariCP |
 | kube-state-metrics | — | Réplicas, état et redémarrages des pods |
 
 La pile tourne **sur la VM** (hors du cluster) : elle continue de fonctionner si le cluster tombe. Les métriques Kubernetes sont lues via le proxy de l'API avec un compte de service en lecture seule (`k8s/platform/prometheus-access.yaml`), sans port supplémentaire ouvert.
@@ -418,12 +423,41 @@ kubectl -n monitoring get secret prometheus-scraper-token -o jsonpath='{.data.to
 sudo chown -R 65534:65534 monitoring/secrets && sudo chmod 700 monitoring/secrets
 ```
 
+### Métriques JVM du backend (JMX Exporter)
+
+L'agent **Prometheus JMX Exporter** est attaché à la JVM du backend par le déploiement Kubernetes, **sans modifier le code** :
+
+| Élément | Où |
+|---|---|
+| Téléchargement de l'agent (Maven Central) | `initContainer` `fetch-jmx-agent` dans `k8s/app/20-backend.yaml` |
+| Activation | `JAVA_TOOL_OPTIONS=-javaagent:/jmx/jmx_prometheus_javaagent.jar=9404:/jmx-config/config.yaml` |
+| MBeans Tomcat et HikariCP | variables Spring Boot `SERVER_TOMCAT_MBEANREGISTRY_ENABLED` et `SPRING_DATASOURCE_HIKARI_REGISTER_MBEANS` |
+| Règles d'export | ConfigMap `backend-jmx-exporter` (`k8s/app/21-backend-jmx-exporter.yaml`) |
+| Collecte | job Prometheus `backend-jvm`, via le proxy de l'API (Service `backend-metrics:jmx`) |
+
+| Métriques | Exemples |
+|---|---|
+| Mémoire | `jvm_memory_used_bytes{area="heap"}`, `jvm_memory_pool_used_bytes{pool="Eden Space"}` |
+| GC | `jvm_gc_collection_seconds_count` / `_sum` par collecteur (`gc="Copy"`, `gc="MarkSweepCompact"`) |
+| Threads | `jvm_threads_current`, `jvm_threads_state`, `jvm_threads_deadlocked` |
+| Tomcat | `tomcat_requestcount_total`, `tomcat_processing_seconds_total`, `tomcat_threadpool_currentthreadsbusy` |
+| HikariCP | `hikaricp_activeconnections`, `hikaricp_idleconnections`, `hikaricp_threadsawaitingconnection` |
+
+Vérifier :
+
+```bash
+kubectl get --raw "/api/v1/namespaces/gestion-projets/services/backend-metrics:jmx/proxy/metrics" | grep -E "^jvm_memory_used_bytes|^jvm_gc_collection"
+```
+
+> Spring Boot embarque Tomcat : ses MBeans sont publiés dans le domaine **`Tomcat`** (et non `Catalina` comme un Tomcat autonome).
+
 ### Tableaux de bord (dossier « DevOps Lab »)
 
 | Tableau | Contenu |
 |---|---|
 | Platform Overview | Page d'accueil : état des services, ressources de la VM, trafic applicatif, alertes |
 | Applications - Frontend & Backend | Par application : req/s, taux d'erreur, latence p50/p95/p99, codes HTTP, CPU et mémoire des pods, usage vs requests/limits |
+| Backend - JVM, Tomcat & DB pool | Heap et non-heap, pools mémoire, débit d'allocation, GC (pauses, fréquence, durée moyenne), threads et états, classes, CPU, Tomcat (req/s, temps de traitement, threads), pool HikariCP |
 | Kubernetes Workloads | Pods, déploiements, redémarrages, CPU/mémoire par namespace et par pod |
 | Host - devops-vm | CPU, mémoire, charge, pression, disques, réseau |
 | Containers (cAdvisor) | CPU, mémoire et réseau par conteneur, mémoire vs limite |
@@ -440,6 +474,7 @@ Les tableaux sont générés par `monitoring/grafana/generate-dashboards.js` pui
 | Conteneurs | `ContainerHighMemory`, `ContainerHighCpu`, `PlatformContainerMissing` |
 | Trafic applicatif | `AppHighErrorRate` (> 5 % de 5xx), `AppHighLatencyP95` (> 1 s) |
 | Kubernetes | `PodCrashLooping`, `DeploymentReplicasUnavailable`, `PodNotReady`, `PodNearMemoryLimit` |
+| JVM backend | `JvmHeapUsageHigh` (> 85 %), `JvmGcOverhead` (> 10 % du temps en GC), `TomcatThreadPoolSaturated` (> 80 %), `DbPoolStarved` (threads en attente de connexion) |
 
 Les alertes `critical` sont routées séparément et répétées toutes les heures ; une alerte critique masque les avertissements de la même cible. Pour recevoir des notifications (e-mail, Slack…), compléter un récepteur dans `monitoring/alertmanager/alertmanager.yml` puis :
 
@@ -503,6 +538,8 @@ Une affectation vers un identifiant inexistant renvoie `404 Not Found`.
 | Pod en `ErrImagePull` | Image Docker Hub publique ? Accès Internet du cluster ? |
 | Ingress répond `404` | Vérifier l'en-tête `Host: gestion-projets.local` et `kubectl get ingress -A` |
 | Application injoignable | `minikube status`, `systemctl status 'k8s-tunnel@*'` |
+| Métriques JVM absentes | `kubectl -n gestion-projets logs deploy/backend -c fetch-jmx-agent` (téléchargement de l'agent) et cible `backend-jvm` dans Prometheus |
+| VM très lente, services tués au démarrage | Hyperviseur Windows actif (VirtualBox passe en mode NEM). Vérifier `(Get-CimInstance Win32_ComputerSystem).HypervisorPresent` = `False` |
 | cAdvisor ne voit aucun conteneur | Docker 29 exige cAdvisor 0.53 ou plus récent |
 | Tableau Grafana vide | Cible `down` dans Prometheus › Status › Targets |
 | Rapport Trivy absent | Artefacts du build › `security-reports/` ; la base Trivy se télécharge au premier scan |

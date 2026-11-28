@@ -1,0 +1,64 @@
+# Prometheus JMX Exporter configuration for the backend JVM.
+# The agent is attached with -javaagent (see 20-backend.yaml), no application code change.
+#
+# Exported on :9404/metrics
+#   jvm_*        heap / non-heap / memory pools, GC, threads, classes, buffer pools (built in)
+#   process_*    CPU time, open file descriptors, start time (built in)
+#   tomcat_*     requests, errors, processing time, bytes, worker threads   (embedded Tomcat MBeans, domain "Tomcat")
+#   hikaricp_*   database connection pool                                   (HikariCP MBeans)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-jmx-exporter
+  namespace: gestion-projets
+data:
+  config.yaml: |
+    lowercaseOutputName: true
+    lowercaseOutputLabelNames: true
+    # Only read the MBeans we chart: keeps the scrape small and fast
+    includeObjectNames:
+      - "Tomcat:type=GlobalRequestProcessor,*"
+      - "Tomcat:type=ThreadPool,*"
+      - "com.zaxxer.hikari:type=Pool *"
+    rules:
+      # HTTP connector: cumulative counters
+      - pattern: 'Tomcat<type=GlobalRequestProcessor, name="([\w-]+)-(\d+)"><>(requestCount|errorCount|bytesSent|bytesReceived):'
+        name: tomcat_$3_total
+        labels: { connector: "$1", port: "$2" }
+        type: COUNTER
+      - pattern: 'Tomcat<type=GlobalRequestProcessor, name="([\w-]+)-(\d+)"><>processingTime:'
+        name: tomcat_processing_seconds_total
+        valueFactor: 0.001              # Tomcat reports milliseconds
+        labels: { connector: "$1", port: "$2" }
+        type: COUNTER
+      - pattern: 'Tomcat<type=GlobalRequestProcessor, name="([\w-]+)-(\d+)"><>maxTime:'
+        name: tomcat_max_request_seconds
+        valueFactor: 0.001
+        labels: { connector: "$1", port: "$2" }
+        type: GAUGE
+      # Worker thread pool and connections
+      - pattern: 'Tomcat<type=ThreadPool, name="([\w-]+)-(\d+)"><>(currentThreadsBusy|currentThreadCount|maxThreads|connectionCount|maxConnections):'
+        name: tomcat_threadpool_$3
+        labels: { connector: "$1", port: "$2" }
+        type: GAUGE
+      # Database connection pool
+      - pattern: 'com.zaxxer.hikari<type=Pool \(([^)]+)\)><>(ActiveConnections|IdleConnections|TotalConnections|ThreadsAwaitingConnection):'
+        name: hikaricp_$2
+        labels: { pool: "$1" }
+        type: GAUGE
+---
+# Metrics endpoint of the JMX agent, read by Prometheus through the API proxy
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-metrics
+  namespace: gestion-projets
+  labels:
+    app: backend
+spec:
+  selector:
+    app: backend
+  ports:
+    - name: jmx
+      port: 9404
+      targetPort: 9404

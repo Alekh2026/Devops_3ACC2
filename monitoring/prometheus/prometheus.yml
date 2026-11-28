@@ -84,6 +84,18 @@ scrape_configs:
       - targets: ["192.168.49.2:8443"]
         labels: { cluster: minikube }
 
+  # Backend JVM, Tomcat and HikariCP (JMX Exporter agent in the backend pod)
+  - job_name: backend-jvm
+    scheme: https
+    metrics_path: /api/v1/namespaces/gestion-projets/services/backend-metrics:jmx/proxy/metrics
+    authorization:
+      credentials_file: /etc/prometheus-secrets/k8s-token
+    tls_config:
+      insecure_skip_verify: true
+    static_configs:
+      - targets: ["192.168.49.2:8443"]
+        labels: { application: backend, namespace: gestion-projets }
+
   # ---- Synthetic HTTP probes (availability + response time) -----------------
   # Application, seen from outside the cluster (minikube node 192.168.49.2)
   - job_name: probe-app

@@ -32,6 +32,7 @@ rules:
     resourceNames:
       - "kube-state-metrics:http-metrics"
       - "ingress-nginx-controller-metrics:metrics"
+      - "backend-metrics:jmx"
     verbs: ["get"]
   - nonResourceURLs: ["/metrics", "/metrics/cadvisor"]
     verbs: ["get"]

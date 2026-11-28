@@ -135,6 +135,7 @@ pipeline {
                     set -e
                     kubectl apply -f k8s/app/00-namespace.yaml
                     kubectl apply -f k8s/app/10-mysql.yaml
+                    kubectl apply -f k8s/app/21-backend-jmx-exporter.yaml
                     sed "s|$IMAGE:latest|$IMAGE:$TAG|" k8s/app/20-backend.yaml | kubectl apply -f -
                     kubectl -n "$NAMESPACE" rollout status deployment/mysql   --timeout=600s
                     kubectl -n "$NAMESPACE" rollout status deployment/backend --timeout=600s

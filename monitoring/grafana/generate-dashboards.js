@@ -328,9 +328,109 @@ overview.panels.push(
     { unit: 'percent', min: 0 }),
 );
 
+// --------------------------------------------------------------- backend JVM
+// From the Prometheus JMX Exporter agent attached to the backend pod (job="backend-jvm")
+nextId = 1;
+const J = 'job="backend-jvm"';
+const jvm = dashboard('backend-jvm', 'Backend - JVM, Tomcat & DB pool', ['devops-lab'], [
+  row('Overview', 0),
+  gauge('Heap used', { h: 5, w: 5, x: 0, y: 1 },
+    [target(`sum(jvm_memory_used_bytes{${J},area="heap"}) / sum(jvm_memory_max_bytes{${J},area="heap"}) * 100`)]),
+  stat('Heap used / max', { h: 5, w: 5, x: 5, y: 1 }, [
+    target(`sum(jvm_memory_used_bytes{${J},area="heap"})`, 'used'),
+    target(`sum(jvm_memory_max_bytes{${J},area="heap"})`, 'max'),
+  ], { unit: 'bytes', colorMode: 'fixed', color: { mode: 'fixed', fixedColor: 'blue' } }),
+  stat('Time in GC', { h: 5, w: 4, x: 10, y: 1 },
+    [target(`sum(rate(jvm_gc_collection_seconds_sum{${J}}[$__rate_interval])) * 100`)],
+    { unit: 'percent', decimals: 2, steps: [{ color: 'green', value: null }, { color: 'orange', value: 5 }, { color: 'red', value: 10 }],
+      description: 'Share of wall time spent in garbage collection. Above 10 % the heap is too small for the load.' }),
+  stat('Live threads', { h: 5, w: 3, x: 14, y: 1 }, [target(`jvm_threads_current{${J}}`)],
+    { colorMode: 'fixed', color: { mode: 'fixed', fixedColor: 'purple' } }),
+  stat('Uptime', { h: 5, w: 3, x: 17, y: 1 }, [target(`time() - process_start_time_seconds{${J}}`)],
+    { unit: 'dtdurations', colorMode: 'fixed', color: { mode: 'fixed', fixedColor: 'green' } }),
+  stat('Deadlocked threads', { h: 5, w: 4, x: 20, y: 1 }, [target(`jvm_threads_deadlocked{${J}}`)],
+    { steps: [{ color: 'green', value: null }, { color: 'red', value: 1 }] }),
+
+  row('Memory', 6),
+  ts('Heap: used, committed, max', { h: 8, w: 12, x: 0, y: 7 }, [
+    target(`sum(jvm_memory_used_bytes{${J},area="heap"})`, 'used'),
+    target(`sum(jvm_memory_committed_bytes{${J},area="heap"})`, 'committed'),
+    target(`sum(jvm_memory_max_bytes{${J},area="heap"})`, 'max'),
+  ], { unit: 'bytes', min: 0 }),
+  ts('Non-heap: used, committed', { h: 8, w: 12, x: 12, y: 7 }, [
+    target(`sum(jvm_memory_used_bytes{${J},area="nonheap"})`, 'used'),
+    target(`sum(jvm_memory_committed_bytes{${J},area="nonheap"})`, 'committed'),
+  ], { unit: 'bytes', min: 0 }),
+  ts('Heap pools (Eden, Survivor, Old/Tenured)', { h: 8, w: 12, x: 0, y: 15 },
+    [target(`jvm_memory_pool_used_bytes{${J},pool=~".*(Eden|Survivor|Old|Tenured).*"}`, '{{pool}}')], { unit: 'bytes', min: 0 }),
+  ts('Non-heap pools (Metaspace, CodeHeap, Class space)', { h: 8, w: 12, x: 12, y: 15 },
+    [target(`jvm_memory_pool_used_bytes{${J},pool!~".*(Eden|Survivor|Old|Tenured).*"}`, '{{pool}}')], { unit: 'bytes', min: 0 }),
+  ts('Allocation rate', { h: 7, w: 12, x: 0, y: 23 },
+    [target(`sum by (pool) (rate(jvm_memory_pool_allocated_bytes_total{${J}}[$__rate_interval]))`, '{{pool}}')],
+    { unit: 'Bps', min: 0, description: 'How fast the application creates objects; drives young-generation GC frequency.' }),
+  ts('Direct / mapped buffers', { h: 7, w: 12, x: 12, y: 23 },
+    [target(`jvm_buffer_pool_used_bytes{${J}}`, '{{pool}}')], { unit: 'bytes', min: 0 }),
+
+  row('Garbage collection', 30),
+  ts('GC pause time per second (by collector)', { h: 8, w: 8, x: 0, y: 31 },
+    [target(`rate(jvm_gc_collection_seconds_sum{${J}}[$__rate_interval])`, '{{gc}}')],
+    { unit: 's', min: 0, description: 'Seconds of GC per second of wall time.' }),
+  ts('GC collections per minute', { h: 8, w: 8, x: 8, y: 31 },
+    [target(`rate(jvm_gc_collection_seconds_count{${J}}[$__rate_interval]) * 60`, '{{gc}}')], { min: 0 }),
+  ts('Average pause duration', { h: 8, w: 8, x: 16, y: 31 },
+    [target(`rate(jvm_gc_collection_seconds_sum{${J}}[$__rate_interval]) / clamp_min(rate(jvm_gc_collection_seconds_count{${J}}[$__rate_interval]), 1e-9)`, '{{gc}}')],
+    { unit: 's', min: 0 }),
+
+  row('Threads, classes, CPU', 39),
+  ts('Threads', { h: 8, w: 8, x: 0, y: 40 }, [
+    target(`jvm_threads_current{${J}}`, 'live'), target(`jvm_threads_daemon{${J}}`, 'daemon'), target(`jvm_threads_peak{${J}}`, 'peak'),
+  ], { min: 0 }),
+  ts('Thread states', { h: 8, w: 8, x: 8, y: 40 },
+    [target(`jvm_threads_state{${J}}`, '{{state}}')], { min: 0 }),
+  ts('Process CPU (cores) and open files', { h: 8, w: 8, x: 16, y: 40 }, [
+    target(`rate(process_cpu_seconds_total{${J}}[$__rate_interval])`, 'CPU cores'),
+    target(`process_open_fds{${J}} / process_max_fds{${J}} * 100`, 'open files % of max'),
+  ], { decimals: 3, min: 0 }),
+  ts('Classes loaded', { h: 7, w: 12, x: 0, y: 48 },
+    [target(`jvm_classes_currently_loaded{${J}}`, 'loaded')], { min: 0 }),
+  ts('JIT compilation time', { h: 7, w: 12, x: 12, y: 48 },
+    [target(`rate(jvm_compilation_time_seconds_total{${J}}[$__rate_interval])`, 'compilation')], { unit: 's', min: 0 }),
+
+  row('Tomcat (HTTP server inside the backend)', 55),
+  ts('Requests per second', { h: 8, w: 6, x: 0, y: 56 }, [
+    target(`sum(rate(tomcat_requestcount_total{${J}}[$__rate_interval]))`, 'requests'),
+    target(`sum(rate(tomcat_errorcount_total{${J}}[$__rate_interval]))`, 'errors'),
+  ], { unit: 'reqps', min: 0 }),
+  ts('Average processing time', { h: 8, w: 6, x: 6, y: 56 },
+    [target(`sum(rate(tomcat_processing_seconds_total{${J}}[$__rate_interval])) / clamp_min(sum(rate(tomcat_requestcount_total{${J}}[$__rate_interval])), 1e-9)`, 'avg')],
+    { unit: 's', min: 0 }),
+  ts('Worker threads busy vs max', { h: 8, w: 6, x: 12, y: 56 }, [
+    target(`sum(tomcat_threadpool_currentthreadsbusy{${J}})`, 'busy'),
+    target(`sum(tomcat_threadpool_currentthreadcount{${J}})`, 'in pool'),
+    target(`sum(tomcat_threadpool_maxthreads{${J}})`, 'max'),
+  ], { min: 0 }),
+  ts('Open connections', { h: 8, w: 6, x: 18, y: 56 },
+    [target(`sum(tomcat_threadpool_connectioncount{${J}})`, 'connections')], { min: 0 }),
+
+  row('Database connection pool (HikariCP)', 64),
+  ts('Connections', { h: 8, w: 16, x: 0, y: 65 }, [
+    target(`sum(hikaricp_activeconnections{${J}})`, 'active'),
+    target(`sum(hikaricp_idleconnections{${J}})`, 'idle'),
+    target(`sum(hikaricp_totalconnections{${J}})`, 'total'),
+  ], { min: 0 }),
+  stat('Threads waiting for a connection', { h: 8, w: 8, x: 16, y: 65 },
+    [target(`sum(hikaricp_threadsawaitingconnection{${J}})`)],
+    { steps: [{ color: 'green', value: null }, { color: 'red', value: 1 }], graph: true,
+      description: 'Anything above 0 for a while means the pool is exhausted or the database is slow.' }),
+]);
+// "Heap used / max" shows two byte values; uptime panels keep their own unit
+jvm.panels.find((p) => p.title === 'Process CPU (cores) and open files').fieldConfig.overrides = [
+  { matcher: { id: 'byName', options: 'open files % of max' }, properties: [{ id: 'unit', value: 'percent' }, { id: 'custom.axisPlacement', value: 'right' }] },
+];
+
 const out = path.join(__dirname, 'dashboards');
 fs.mkdirSync(out, { recursive: true });
-for (const d of [overview, apps, k8s, host, containers, probes]) {
+for (const d of [overview, apps, jvm, k8s, host, containers, probes]) {
   fs.writeFileSync(path.join(out, `${d.uid}.json`), JSON.stringify(d, null, 2) + '\n');
   console.log('wrote', `${d.uid}.json`, `(${d.panels.length} panels)`);
 }
