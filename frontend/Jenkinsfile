@@ -51,6 +51,10 @@ pipeline {
         stage('Image Security Scan') {
             steps {
                 sh 'sh ci/trivy-image-scan.sh "$IMAGE:$TAG" frontend'
+                // Findings summary shown under the build number on the job page
+                script {
+                    currentBuild.description = readFile('security-reports/frontend-summary.txt').trim()
+                }
             }
             post {
                 always {

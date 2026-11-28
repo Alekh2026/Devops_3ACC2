@@ -5,7 +5,7 @@
 #   ci/trivy-image-scan.sh <image:tag> <report-name>
 #
 # Scans OS packages, application libraries and leaked secrets inside the image,
-# writes JSON + HTML reports to security-reports/ and prints a summary.
+# writes JSON + HTML reports and a one-line summary to security-reports/.
 #
 # Gate behaviour (environment):
 #   SECURITY_GATE=report   (default) never fails the build, reports only
@@ -20,11 +20,11 @@ NAME="${2:?usage: trivy-image-scan.sh <image:tag> <report-name>}"
 GATE="${SECURITY_GATE:-report}"
 GATE_SEVERITY="${GATE_SEVERITY:-CRITICAL}"
 OUT="security-reports"
-TEMPLATES="/usr/local/share/trivy/templates"
 IGNOREFILE=".trivyignore"
 
 mkdir -p "$OUT"
 export TRIVY_NO_PROGRESS=true
+export TRIVY_TIMEOUT="${TRIVY_TIMEOUT:-15m}"   # first scans on a busy lab VM exceed the 5 min default
 
 IGNORE_ARGS=""
 [ -f "$IGNOREFILE" ] && IGNORE_ARGS="--ignorefile $IGNOREFILE"
@@ -35,9 +35,11 @@ echo "==> Trivy scan of $IMAGE (gate: $GATE, severity: $GATE_SEVERITY)"
 trivy image --quiet --scanners vuln,secret $IGNORE_ARGS \
       --format json --output "$OUT/$NAME-image.json" "$IMAGE"
 
-# 2. Human-readable report for the Jenkins artifacts page
-trivy convert --format template --template "@$TEMPLATES/html.tpl" \
-      --output "$OUT/$NAME-image.html" "$OUT/$NAME-image.json"
+# 2. Human-readable report, styled with an external stylesheet so Jenkins can display it
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cp "$SCRIPT_DIR/trivy-report.css" "$OUT/trivy-report.css"
+python3 "$SCRIPT_DIR/trivy-report.py" "$OUT/$NAME-image.json" "$OUT/$NAME-image.html" \
+        "$OUT/$NAME-summary.txt" "$NAME" >/dev/null
 
 # 3. Console summary: counts per severity, then the HIGH/CRITICAL table
 python3 - "$OUT/$NAME-image.json" <<'PY'

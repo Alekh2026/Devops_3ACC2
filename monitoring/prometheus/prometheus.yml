@@ -1,7 +1,7 @@
 # Prometheus configuration
 global:
-  scrape_interval: 15s
-  evaluation_interval: 15s
+  scrape_interval: 30s     # lab VM: 30 s keeps the overhead low
+  evaluation_interval: 30s
   external_labels:
     environment: lab
 
@@ -45,6 +45,44 @@ scrape_configs:
   - job_name: blackbox
     static_configs:
       - targets: ["blackbox-exporter:9115"]
+
+  # ---- Kubernetes (through the API server proxy, read-only token) -----------
+  # Per pod / container CPU and memory, from the kubelet resource endpoint
+  # (same source as kubectl top; labelled with namespace, pod and container)
+  - job_name: k8s-pods
+    scheme: https
+    metrics_path: /api/v1/nodes/minikube/proxy/metrics/resource
+    authorization:
+      credentials_file: /etc/prometheus-secrets/k8s-token
+    tls_config:
+      insecure_skip_verify: true        # minikube self-signed API certificate
+    static_configs:
+      - targets: ["192.168.49.2:8443"]
+        labels: { cluster: minikube }
+
+  # Object state: replicas, pod phase, readiness, restarts
+  - job_name: kube-state-metrics
+    scheme: https
+    metrics_path: /api/v1/namespaces/kube-system/services/kube-state-metrics:http-metrics/proxy/metrics
+    authorization:
+      credentials_file: /etc/prometheus-secrets/k8s-token
+    tls_config:
+      insecure_skip_verify: true
+    static_configs:
+      - targets: ["192.168.49.2:8443"]
+        labels: { cluster: minikube }
+
+  # Ingress gateway: requests, latency, status codes and bytes per application
+  - job_name: ingress-nginx
+    scheme: https
+    metrics_path: /api/v1/namespaces/ingress-nginx/services/ingress-nginx-controller-metrics:metrics/proxy/metrics
+    authorization:
+      credentials_file: /etc/prometheus-secrets/k8s-token
+    tls_config:
+      insecure_skip_verify: true
+    static_configs:
+      - targets: ["192.168.49.2:8443"]
+        labels: { cluster: minikube }
 
   # ---- Synthetic HTTP probes (availability + response time) -----------------
   # Application, seen from outside the cluster (minikube node 192.168.49.2)

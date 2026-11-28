@@ -1,5 +1,5 @@
 # Angular app served by Nginx; /api is proxied to the backend Service.
-# Exposed on NodePort 30080 (published on the VM as port 4200 by ops/k8s-tunnel@.service).
+# Exposed on NodePort 30080 (direct access, used by the smoke test and probes); users enter through the Ingress.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

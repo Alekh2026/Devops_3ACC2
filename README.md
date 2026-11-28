@@ -1,6 +1,6 @@
 # Gestion des Projets — Plateforme DevOps
 
-Application de gestion de projets (entreprises, équipes, projets et détails techniques) composée d'une **API Spring Boot** et d'une **interface Angular**, livrée automatiquement par **Jenkins** jusqu'à **Kubernetes**, avec contrôle qualité **SonarQube**, dépôt d'artefacts **Nexus**, **Ingress** comme passerelle d'API et console **Headlamp** pour superviser le cluster.
+Application de gestion de projets (entreprises, équipes, projets et détails techniques) composée d'une **API Spring Boot** et d'une **interface Angular**, livrée automatiquement par **Jenkins** jusqu'à **Kubernetes**, avec contrôle qualité **SonarQube**, dépôt d'artefacts **Nexus**, **Ingress** comme passerelle d'API et console **Headlamp** pour le cluster, analyse de sécurité des images avec **Trivy** et supervision **Prometheus / Grafana / Alertmanager**.
 
 ![Java](https://img.shields.io/badge/Java-17-orange) ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4-6DB33F) ![Angular](https://img.shields.io/badge/Angular-22-DD0031) ![Kubernetes](https://img.shields.io/badge/Kubernetes-minikube-326CE5) ![Jenkins](https://img.shields.io/badge/CI%2FCD-Jenkins-D24939)
 
@@ -18,9 +18,11 @@ Application de gestion de projets (entreprises, équipes, projets et détails te
 8. [Mise en place de l'environnement](#mise-en-place-de-lenvironnement)
 9. [Déploiement Kubernetes](#déploiement-kubernetes)
 10. [Vérifier l'application](#vérifier-lapplication)
-11. [Configuration](#configuration)
-12. [API](#api)
-13. [Dépannage](#dépannage)
+11. [Sécurité des images (Trivy)](#sécurité-des-images-trivy)
+12. [Supervision et alertes](#supervision-et-alertes)
+13. [Configuration](#configuration)
+14. [API](#api)
+15. [Dépannage](#dépannage)
 
 ---
 
@@ -65,6 +67,15 @@ Application de gestion de projets (entreprises, équipes, projets et détails te
 │   ├── Dockerfile               Build Node puis image Nginx non-root
 │   ├── nginx.conf               Routage SPA et proxy /api
 │   └── proxy.conf.json          Proxy /api pour `ng serve`
+├── ci/
+│   └── trivy-image-scan.sh      Analyse de sécurité des images, partagée par les pipelines
+├── .trivyignore                 Risques acceptés (CVE + justification)
+├── monitoring/                  Supervision (docker compose)
+│   ├── docker-compose.yml       Prometheus, Alertmanager, Grafana, exporters
+│   ├── prometheus/              Cibles de collecte et règles d'alerte
+│   ├── alertmanager/            Routage des alertes
+│   ├── blackbox/                Sondes HTTP
+│   └── grafana/                 Datasources et tableaux de bord provisionnés
 ├── k8s/
 │   ├── app/                     Application, appliquée dans l'ordre
 │   │   ├── 00-namespace.yaml
@@ -141,7 +152,9 @@ Les tests utilisent une base **H2 en mémoire** : aucune base externe n'est néc
 | SonarQube Analysis | Analyse statique et couverture |
 | Quality Gate | Bloque la livraison si le seuil de qualité n'est pas atteint |
 | Publish to Nexus | Jar dans `maven-snapshots` |
-| Docker Build & Push | `devops-backend:<build>` et `:latest` (3 tentatives) |
+| Docker Build | Image `devops-backend:<build>` et `:latest` |
+| Image Security Scan | Trivy : paquets système, bibliothèques Java, secrets ; rapports archivés |
+| Docker Push | Publication sur Docker Hub (3 tentatives) |
 | Deploy to Kubernetes | MySQL + backend, attente du rollout |
 
 Déclencheurs : webhook GitHub, scrutation toutes les 2 minutes en secours.
@@ -151,6 +164,7 @@ Déclencheurs : webhook GitHub, scrutation toutes les 2 minutes en secours.
 | Étape | Rôle |
 |---|---|
 | Docker Build | Build multi-étapes (`npm ci`, `ng build`) |
+| Image Security Scan | Trivy : paquets système, bibliothèques npm, secrets ; rapports archivés |
 | Publish to Nexus | Bundle compilé `frontend-1.0.<build>.tgz` dans `maven-releases` |
 | Docker Push | `devops-frontend:<build>` et `:latest` |
 | Deploy to Kubernetes | Frontend + routes Ingress |
@@ -251,7 +265,7 @@ sudo install -m 755 ops/k8s-tunnel.sh /usr/local/bin/k8s-tunnel
 sudo cp ops/*.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable minikube
-for t in 4200-30080 80-80 4466-30466; do sudo systemctl enable --now k8s-tunnel@$t; done
+for t in 4200-80 80-80 4466-30466; do sudo systemctl enable --now k8s-tunnel@$t; done
 ```
 
 Le mot de passe MySQL n'apparaît jamais dans le dépôt : il vit uniquement dans le Secret `mysql-secret`.
@@ -269,8 +283,11 @@ kubectl -n gestion-projets rollout status deploy/backend
 |---|---|
 | `http://gestion-projets.local` | Application via l'Ingress (entrée hosts requise) |
 | `http://gestion-projets.local/api/projet/all` | API via la passerelle Ingress |
-| `http://<hôte>:4200` | Application via le NodePort |
+| `http://<hôte>:4200` | Application via l'Ingress (sans entrée hosts) |
 | `http://<hôte>:4466` | Console Headlamp |
+| `http://<hôte>:3000` | Grafana (tableaux de bord) |
+| `http://<hôte>:9090` | Prometheus (métriques, cibles, alertes) |
+| `http://<hôte>:9093` | Alertmanager |
 
 Sur le poste client, ajouter au fichier hosts (`C:\Windows\System32\drivers\etc\hosts` ou `/etc/hosts`) :
 
@@ -314,6 +331,130 @@ Exploitation courante :
 kubectl -n gestion-projets logs deploy/backend -f
 kubectl -n gestion-projets rollout undo deploy/backend      # version précédente
 kubectl -n gestion-projets rollout restart deploy/frontend
+```
+
+---
+
+## Sécurité des images (Trivy)
+
+Chaque image est analysée **avant** d'être publiée sur Docker Hub, par `ci/trivy-image-scan.sh` :
+
+| Analyse | Contenu |
+|---|---|
+| Vulnérabilités OS | Paquets de l'image de base (Alpine, Debian…) |
+| Vulnérabilités applicatives | Bibliothèques Java (jar) et npm embarquées |
+| Secrets | Clés, jetons ou mots de passe oubliés dans les couches de l'image |
+
+Rapports par build, dans les artefacts Jenkins (`security-reports/`) :
+
+| Fichier | Usage |
+|---|---|
+| `<app>-image.html` | Rapport lisible : compteurs par sévérité, CVE, version installée / corrigée, lien vers l'avis |
+| `<app>-image.json` | Rapport complet, trace d'audit |
+| `<app>-summary.txt` | Résumé d'une ligne, affiché sous le numéro de build |
+
+**Consulter un rapport** : job Jenkins › build › *Build Artifacts* › `security-reports/` › `backend-image.html` (ou `frontend-image.html`). La page utilise une feuille de style externe (`trivy-report.css`) pour respecter la politique de sécurité (CSP) de Jenkins. Le résumé (`Trivy: CRITICAL 7 · HIGH 9 …`) apparaît directement dans l'historique des builds.
+
+### Politique du gate
+
+Définie dans l'`environment` de chaque Jenkinsfile :
+
+| Variable | Valeurs | Effet |
+|---|---|---|
+| `SECURITY_GATE` | `report` (actuel) | Les résultats sont enregistrés, le build continue |
+| | `enforce` | Le build échoue avant le push si des vulnérabilités de `GATE_SEVERITY` sont présentes |
+| `GATE_SEVERITY` | `CRITICAL` (défaut), `HIGH,CRITICAL` | Sévérités bloquantes en mode `enforce` |
+
+Un risque accepté se déclare dans `.trivyignore` (identifiant CVE, justification, responsable, date de revue).
+
+Analyse manuelle :
+
+```bash
+trivy image --severity HIGH,CRITICAL hyperrftw/devops-backend:latest
+trivy fs --scanners vuln,secret,misconfig .       # dépendances, secrets et IaC du dépôt
+```
+
+---
+
+## Supervision et alertes
+
+La pile tourne sur la VM avec Docker Compose et redémarre automatiquement.
+
+| Composant | Port | Rôle |
+|---|---|---|
+| Prometheus | 9090 | Collecte et stockage des métriques (15 jours), évaluation des alertes |
+| Alertmanager | 9093 | Regroupement et routage des alertes par sévérité |
+| Grafana | 3000 | Tableaux de bord |
+| Node Exporter | 9100 | Métriques de la VM : CPU, mémoire, disque, réseau |
+| cAdvisor | 8085 | Consommation de chaque conteneur Docker (dont le nœud minikube) |
+| Blackbox Exporter | 9115 | Sondes HTTP : interface, API, passerelle Ingress, Jenkins, SonarQube, Nexus, Headlamp |
+| Ingress NGINX (métriques) | — | Requêtes/s, latence, codes HTTP et volume par application (frontend / API) |
+| kubelet `/metrics/resource` | — | CPU et mémoire de chaque pod |
+| kube-state-metrics | — | Réplicas, état et redémarrages des pods |
+
+La pile tourne **sur la VM** (hors du cluster) : elle continue de fonctionner si le cluster tombe. Les métriques Kubernetes sont lues via le proxy de l'API avec un compte de service en lecture seule (`k8s/platform/prometheus-access.yaml`), sans port supplémentaire ouvert.
+
+### Démarrage
+
+```bash
+cd monitoring
+cp .env.example .env          # définir GRAFANA_ADMIN_PASSWORD
+docker compose up -d
+docker compose ps
+```
+
+Le fichier `.env` n'est jamais commité.
+
+Métriques du cluster (une seule fois) :
+
+```bash
+kubectl -n ingress-nginx patch deployment ingress-nginx-controller --type json \
+  --patch-file k8s/platform/ingress-nginx-metrics-patch.json
+kubectl apply -f k8s/platform/ingress-nginx-metrics.yaml \
+              -f k8s/platform/prometheus-access.yaml \
+              -f k8s/platform/kube-state-metrics.yaml
+mkdir -p monitoring/secrets
+kubectl -n monitoring get secret prometheus-scraper-token -o jsonpath='{.data.token}' | base64 -d \
+  | sudo tee monitoring/secrets/k8s-token >/dev/null
+sudo chown -R 65534:65534 monitoring/secrets && sudo chmod 700 monitoring/secrets
+```
+
+### Tableaux de bord (dossier « DevOps Lab »)
+
+| Tableau | Contenu |
+|---|---|
+| Platform Overview | Page d'accueil : état des services, ressources de la VM, trafic applicatif, alertes |
+| Applications - Frontend & Backend | Par application : req/s, taux d'erreur, latence p50/p95/p99, codes HTTP, CPU et mémoire des pods, usage vs requests/limits |
+| Kubernetes Workloads | Pods, déploiements, redémarrages, CPU/mémoire par namespace et par pod |
+| Host - devops-vm | CPU, mémoire, charge, pression, disques, réseau |
+| Containers (cAdvisor) | CPU, mémoire et réseau par conteneur, mémoire vs limite |
+| Service Probes | Disponibilité, temps de réponse et code HTTP de chaque service |
+
+Les tableaux sont générés par `monitoring/grafana/generate-dashboards.js` puis provisionnés depuis git.
+
+### Alertes
+
+| Groupe | Alertes |
+|---|---|
+| Disponibilité | `ScrapeTargetDown`, `ServiceDown`, `ServiceSlowResponse`, `UnexpectedHttpStatus` |
+| Hôte | `HostHighCpu`, `HostHighMemory`, `HostDiskSpaceLow`, `HostDiskSpaceCritical`, `HostHighLoad` |
+| Conteneurs | `ContainerHighMemory`, `ContainerHighCpu`, `PlatformContainerMissing` |
+| Trafic applicatif | `AppHighErrorRate` (> 5 % de 5xx), `AppHighLatencyP95` (> 1 s) |
+| Kubernetes | `PodCrashLooping`, `DeploymentReplicasUnavailable`, `PodNotReady`, `PodNearMemoryLimit` |
+
+Les alertes `critical` sont routées séparément et répétées toutes les heures ; une alerte critique masque les avertissements de la même cible. Pour recevoir des notifications (e-mail, Slack…), compléter un récepteur dans `monitoring/alertmanager/alertmanager.yml` puis :
+
+```bash
+curl -X POST http://localhost:9093/-/reload
+```
+
+### Vérifications
+
+```bash
+curl -s localhost:9090/-/ready                                   # Prometheus prêt
+curl -s localhost:9090/api/v1/targets | grep -o '"health":"[a-z]*"' | sort | uniq -c
+curl -s 'localhost:9090/api/v1/query?query=probe_success'        # 1 = service joignable
+curl -s localhost:9093/api/v2/alerts                             # alertes en cours
 ```
 
 ---
@@ -363,3 +504,6 @@ Une affectation vers un identifiant inexistant renvoie `404 Not Found`.
 | Pod en `ErrImagePull` | Image Docker Hub publique ? Accès Internet du cluster ? |
 | Ingress répond `404` | Vérifier l'en-tête `Host: gestion-projets.local` et `kubectl get ingress -A` |
 | Application injoignable | `minikube status`, `systemctl status 'k8s-tunnel@*'` |
+| cAdvisor ne voit aucun conteneur | Docker 29 exige cAdvisor 0.53 ou plus récent |
+| Tableau Grafana vide | Cible `down` dans Prometheus › Status › Targets |
+| Rapport Trivy absent | Artefacts du build › `security-reports/` ; la base Trivy se télécharge au premier scan |

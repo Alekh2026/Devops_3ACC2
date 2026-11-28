@@ -1,6 +1,8 @@
 # Ingress = single entry point / API gateway for the application.
 #   http://gestion-projets.local/        -> frontend (Angular)
 #   http://gestion-projets.local/api/... -> backend  (Spring Boot), "/api" prefix stripped
+# Each route also has a host-less rule, so http://192.168.56.10:4200 (VM tunnel to the
+# controller) goes through the same gateway and is counted in the traffic metrics.
 # Requires the NGINX Ingress Controller (minikube addons enable ingress).
 
 # --- UI route -------------------------------------------------------------
@@ -14,6 +16,15 @@ spec:
   rules:
     - host: gestion-projets.local
       http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 80
+    - http:                           # any host (VM address on port 4200)
         paths:
           - path: /
             pathType: Prefix
@@ -38,6 +49,15 @@ spec:
   rules:
     - host: gestion-projets.local
       http:
+        paths:
+          - path: /api(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 8080
+    - http:                           # any host (VM address on port 4200)
         paths:
           - path: /api(/|$)(.*)
             pathType: ImplementationSpecific

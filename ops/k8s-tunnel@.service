@@ -2,7 +2,7 @@
 # from the host machine at http://192.168.56.10:<vm-port>
 #
 # Instance name = <vm-port>-<minikube-port>:
-#   sudo systemctl enable --now k8s-tunnel@4200-30080   # application (NodePort)
+#   sudo systemctl enable --now k8s-tunnel@4200-80      # application through the Ingress (any host)
 #   sudo systemctl enable --now k8s-tunnel@80-80        # Ingress controller
 #   sudo systemctl enable --now k8s-tunnel@4466-30466   # Headlamp dashboard
 [Unit]

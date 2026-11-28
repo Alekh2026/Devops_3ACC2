@@ -23,6 +23,7 @@ services:
       - --web.enable-lifecycle            # allows POST /-/reload after a config change
     volumes:
       - ./prometheus:/etc/prometheus:ro
+      - ./secrets:/etc/prometheus-secrets:ro   # Kubernetes read-only token (git-ignored)
       - prometheus-data:/prometheus
     ports:
       - "9090:9090"
@@ -85,7 +86,7 @@ services:
     restart: unless-stopped
     command:
       - --docker_only=true
-      - --housekeeping_interval=15s
+      - --housekeeping_interval=30s
       - --store_container_labels=false     # image labels such as name=... would clash with the container name
       - --disable_metrics=percpu,sched,tcp,udp,disk,diskIO,hugetlb,referenced_memory,cpu_topology,resctrl
     volumes:

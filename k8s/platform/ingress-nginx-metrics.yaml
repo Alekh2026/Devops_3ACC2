@@ -1,0 +1,24 @@
+# Exposes the Ingress NGINX controller metrics (requests, latency, status codes,
+# bytes per Ingress) inside the cluster. Prometheus reads them through the
+# Kubernetes API proxy, so no extra port is opened on the node.
+#
+# The minikube addon starts the controller with metrics disabled; enable them once with:
+#   kubectl -n ingress-nginx patch deployment ingress-nginx-controller --type json \
+#     --patch-file k8s/platform/ingress-nginx-metrics-patch.json
+apiVersion: v1
+kind: Service
+metadata:
+  name: ingress-nginx-controller-metrics
+  namespace: ingress-nginx
+  labels:
+    app.kubernetes.io/name: ingress-nginx
+    app.kubernetes.io/component: controller
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: ingress-nginx
+    app.kubernetes.io/component: controller
+  ports:
+    - name: metrics
+      port: 10254
+      targetPort: 10254

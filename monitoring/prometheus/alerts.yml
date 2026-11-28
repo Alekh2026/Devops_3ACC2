@@ -108,3 +108,61 @@ groups:
         annotations:
           summary: "A core platform container is not running"
           description: "minikube, sonarqube or nexus is missing from cAdvisor."
+
+  - name: application-traffic
+    rules:
+      # "ingress" label = frontend (UI) or api-gateway (backend API)
+      - alert: AppHighErrorRate
+        expr: |
+          sum by (ingress) (rate(nginx_ingress_controller_requests{status=~"5.."}[5m]))
+            / sum by (ingress) (rate(nginx_ingress_controller_requests[5m])) * 100 > 5
+          and sum by (ingress) (rate(nginx_ingress_controller_requests[5m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.ingress }}: {{ $value | printf \"%.1f\" }} % of requests fail (5xx)"
+          description: "More than 5 % server errors over 5 minutes through the Ingress gateway."
+
+      - alert: AppHighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (le, ingress) (rate(nginx_ingress_controller_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.ingress }}: p95 latency {{ $value | humanizeDuration }}"
+          description: "95 % of requests should complete in under 1 s."
+
+  - name: kubernetes
+    rules:
+      - alert: PodCrashLooping
+        expr: increase(kube_pod_container_status_restarts_total[15m]) >= 3
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} restarts repeatedly"
+          description: "Container {{ $labels.container }} restarted {{ $value | printf \"%.0f\" }} times in 15 minutes."
+
+      - alert: DeploymentReplicasUnavailable
+        expr: kube_deployment_status_replicas_available < kube_deployment_spec_replicas
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.deployment }} is missing replicas"
+          description: "Available replicas are below the desired count for 5 minutes."
+
+      - alert: PodNotReady
+        expr: sum by (namespace, pod) (kube_pod_status_ready{condition="false"}) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} not ready"
+          description: "The pod has been failing its readiness check for 10 minutes."
+
+      - alert: PodNearMemoryLimit
+        expr: |
+          sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="", container!="POD"})
+            / sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory"}) * 100 > 90
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) above 90 % of its memory limit"
+          description: "Risk of OOMKill: raise the limit or investigate memory usage."

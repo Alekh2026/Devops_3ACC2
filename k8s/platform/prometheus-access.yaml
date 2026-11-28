@@ -1,0 +1,59 @@
+# Read-only identity used by the Prometheus that runs on the VM (outside the cluster).
+# It can only read metrics: kubelet/cAdvisor through the node proxy, and the
+# metrics Services of kube-state-metrics and the Ingress controller through the API proxy.
+#
+# Token for Prometheus (kept out of git, in monitoring/secrets/k8s-token):
+#   kubectl -n monitoring get secret prometheus-scraper-token -o jsonpath='{.data.token}' | base64 -d \
+#     > monitoring/secrets/k8s-token
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus-scraper
+  namespace: monitoring
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-scraper
+rules:
+  # kubelet metrics (per pod / container CPU, memory, network)
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/metrics", "nodes/proxy"]
+    verbs: ["get", "list"]
+  # metrics endpoints reached through the API proxy
+  - apiGroups: [""]
+    resources: ["services/proxy"]
+    resourceNames:
+      - "kube-state-metrics:http-metrics"
+      - "ingress-nginx-controller-metrics:metrics"
+    verbs: ["get"]
+  - nonResourceURLs: ["/metrics", "/metrics/cadvisor"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-scraper
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus-scraper
+subjects:
+  - kind: ServiceAccount
+    name: prometheus-scraper
+    namespace: monitoring
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: prometheus-scraper-token
+  namespace: monitoring
+  annotations:
+    kubernetes.io/service-account.name: prometheus-scraper
+type: kubernetes.io/service-account-token
